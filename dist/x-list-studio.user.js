@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         List Studio for X - フォローからリスト一括登録 (PC/スマホ対応)
 // @namespace    https://github.com/m2kx-lab/x-list-studio
-// @version      2.0.1
+// @version      2.1.0
 // @author       m2kx-lab
 // @description  Xのフォロー一覧から手動チェック＆絞り込みで複数リストへ安全に一括登録できる非公式管理ツール（Mac/Windows Chrome・Safari & iPhone Safari対応）
 // @license      MIT
@@ -48,8 +48,41 @@
     }
     return headers;
   }
+  const RESERVED_PROFILE_PATHS = /* @__PURE__ */ new Set([
+    "home",
+    "explore",
+    "notifications",
+    "messages",
+    "i",
+    "search",
+    "settings",
+    "compose",
+    "intent",
+    "tos",
+    "privacy",
+    "login",
+    "logout",
+    "signup",
+    "jobs",
+    "grok",
+    "communities",
+    "bookmarks",
+    "lists",
+    "premium",
+    "verified",
+    "download"
+  ]);
   function isOnFollowingPage() {
     return /\/following(\?.*)?$/.test(location.pathname);
+  }
+  function getProfileHandleFromUrl() {
+    const m = location.pathname.match(
+      /^\/([A-Za-z0-9_]{1,20})(?:\/(with_replies|highlights|articles|media|likes))?\/?$/
+    );
+    if (!m) return null;
+    const handle = m[1];
+    if (RESERVED_PROFILE_PATHS.has(handle.toLowerCase())) return null;
+    return handle;
   }
   function nowTimeStr() {
     const d = /* @__PURE__ */ new Date();
@@ -87,7 +120,12 @@
     isPaused: false,
     abortRequested: false,
     progress: { done: 0, total: 0, success: 0, failed: 0 },
-    logs: []
+    logs: [],
+    quickOpen: false,
+    quickTargetHandle: null,
+    quickListQuery: "",
+    quickBusyListIds: /* @__PURE__ */ new Set(),
+    quickToast: null
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_SETTINGS) || "{}");
@@ -141,6 +179,15 @@
     }
     state.listMembers.get(id).add(key);
     state.allListedUsers.add(key);
+  }
+  function unmarkUserAsListed(listId, handleKey) {
+    const id = String(listId);
+    const key = String(handleKey).toLowerCase();
+    const set = state.listMembers.get(id);
+    if (set) {
+      set.delete(key);
+    }
+    rebuildAllListedUsers();
   }
   function getUserListNames(handleKey) {
     const names = [];
@@ -823,6 +870,41 @@
     if (res.status === 401 && !retried) {
       clearCachedBearerToken();
       return addMemberToList(listId, screenName, true);
+    }
+    if (res.status === 429) {
+      return { ok: false, rateLimited: true, status: 429, message: "レート制限 (HTTP 429)" };
+    }
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      let errorCode = null;
+      try {
+        const errJson = await res.json();
+        if ((_a = errJson == null ? void 0 : errJson.errors) == null ? void 0 : _a[0]) {
+          errorCode = errJson.errors[0].code;
+          detail = `${errJson.errors[0].message} (code ${errorCode})`;
+        }
+      } catch (_) {
+      }
+      return { ok: false, rateLimited: false, errorCode, status: res.status, message: detail };
+    }
+    return { ok: true, status: res.status };
+  }
+  async function removeMemberFromList(listId, screenName, retried = false) {
+    var _a;
+    const bearer = await resolveBearerToken(retried);
+    const body = new URLSearchParams({
+      list_id: String(listId),
+      screen_name: String(screenName)
+    });
+    const res = await fetch("/i/api/1.1/lists/members/destroy.json", {
+      method: "POST",
+      credentials: "include",
+      headers: buildApiHeaders(bearer, "application/x-www-form-urlencoded"),
+      body: body.toString()
+    });
+    if (res.status === 401 && !retried) {
+      clearCachedBearerToken();
+      return removeMemberFromList(listId, screenName, true);
     }
     if (res.status === 429) {
       return { ok: false, rateLimited: true, status: 429, message: "レート制限 (HTTP 429)" };
@@ -1704,6 +1786,95 @@
     gap: 10px;
   }
 
+  /* FAB Group on Profile Pages */
+  .fab-group {
+    pointer-events: auto;
+    position: fixed;
+    right: 16px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fab-group .fab {
+    position: static;
+    right: auto;
+    bottom: auto;
+  }
+  .fab-secondary {
+    pointer-events: auto;
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+    cursor: pointer;
+  }
+  .fab-secondary:active { transform: scale(0.95); }
+
+  @media (min-width: 768px) {
+    .fab-group {
+      right: 24px;
+      bottom: 24px;
+    }
+  }
+
+  /* Quick Profile List Add/Remove Sheet (Mobile bottom sheet / Desktop floating card) */
+  .quick-backdrop {
+    pointer-events: auto;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .quick-sheet {
+    width: 100%;
+    max-width: 520px;
+    max-height: 78dvh;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    border-radius: 22px 22px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  @media (min-width: 768px) {
+    .quick-backdrop {
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.25);
+    }
+    .quick-sheet {
+      width: 380px;
+      max-height: min(600px, 82dvh);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+      padding-bottom: 0;
+    }
+  }
+
+  .quick-toast {
+    padding: 8px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+
   input[type="range"] {
     width: 100%;
     height: 28px;
@@ -1712,6 +1883,7 @@
 `;
   let shadow;
   let root;
+  let lastObservedPathname = location.pathname;
   function mountUI() {
     const host = document.createElement("div");
     host.id = "x-list-studio-host";
@@ -1723,6 +1895,25 @@
     shadow.appendChild(styleEl);
     root = document.createElement("div");
     shadow.appendChild(root);
+    const checkUrlChange = () => {
+      if (location.pathname === lastObservedPathname) return;
+      lastObservedPathname = location.pathname;
+      if (state.quickOpen) {
+        state.quickOpen = false;
+        state.quickToast = null;
+      }
+      if (!state.isOpen && !state.isScanning) {
+        render();
+      }
+    };
+    window.addEventListener("popstate", checkUrlChange);
+    window.setInterval(checkUrlChange, 600);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.quickOpen) {
+        state.quickOpen = false;
+        render();
+      }
+    });
     render();
   }
   function setBodyScrollLock(locked) {
@@ -1869,6 +2060,98 @@
       };
     });
   }
+  function getQuickFilteredLists() {
+    const q = state.quickListQuery.trim().toLowerCase();
+    if (!q) return state.lists;
+    return state.lists.filter((l) => l.name.toLowerCase().includes(q) || String(l.id).includes(q));
+  }
+  function buildQuickListHtml(targetHandle) {
+    const key = targetHandle.toLowerCase();
+    const lists = getQuickFilteredLists();
+    const err = state.listError ? `<div class="notice notice-error">${escapeHtml(state.listError)}</div>` : "";
+    if (state.isLoadingLists) {
+      return err + `<div class="empty-state">リスト一覧を読み込んでいます...</div>`;
+    }
+    if (lists.length === 0) {
+      return err + `<div class="empty-state">表示できるリストがありません。「↻ 同期」を押すか、一括スタジオからリストを手動追加してください。</div>`;
+    }
+    return err + lists.map((l) => {
+      const id = String(l.id);
+      const members = state.listMembers.get(id);
+      const isMember = Boolean(members && members.has(key));
+      const isBusy = state.quickBusyListIds.has(id);
+      return `
+          <div class="list-card ${isMember ? "selected" : ""}" data-quick-list-id="${escapeHtml(id)}" style="opacity:${isBusy ? "0.6" : "1"};">
+            <div class="checkbox-box ${isMember ? "checked" : ""}" style="margin-top:0;">${isBusy ? "…" : isMember ? "✓" : ""}</div>
+            <div class="user-meta">
+              <div class="user-name">${l.isPrivate ? "🔒 " : ""}${escapeHtml(l.name)}</div>
+              <div class="user-handle">
+                ${isBusy ? "処理中..." : isMember ? "登録済み（タップで削除）" : "未登録（タップで追加）"}
+              </div>
+            </div>
+          </div>
+        `;
+    }).join("");
+  }
+  function updateQuickListsInPlace(preserveScroll = false) {
+    const targetHandle = state.quickTargetHandle;
+    const bodyEl = shadow.getElementById("quick-list-body");
+    if (!bodyEl || !targetHandle) return;
+    const prevTop = bodyEl.scrollTop;
+    bodyEl.innerHTML = buildQuickListHtml(targetHandle);
+    if (preserveScroll) bodyEl.scrollTop = prevTop;
+    const toastEl = shadow.getElementById("quick-toast");
+    if (toastEl) {
+      if (state.quickToast) {
+        toastEl.style.display = "block";
+        toastEl.className = `quick-toast log-${state.quickToast.type}`;
+        toastEl.textContent = state.quickToast.text;
+      } else {
+        toastEl.style.display = "none";
+      }
+    }
+    bindQuickListRowClicks();
+  }
+  async function handleQuickToggleList(listId) {
+    const handle = state.quickTargetHandle;
+    if (!handle || state.quickBusyListIds.has(listId)) return;
+    const key = handle.toLowerCase();
+    const listObj = state.lists.find((l) => String(l.id) === listId);
+    const listName = listObj ? listObj.name : listId;
+    const existing = state.listMembers.get(listId);
+    const currentlyIn = Boolean(existing && existing.has(key));
+    state.quickBusyListIds.add(listId);
+    state.quickToast = {
+      text: currentlyIn ? `「${listName}」から削除中...` : `「${listName}」へ追加中...`,
+      type: "info"
+    };
+    updateQuickListsInPlace(true);
+    const result = currentlyIn ? await removeMemberFromList(listId, handle) : await addMemberToList(listId, handle);
+    state.quickBusyListIds.delete(listId);
+    if (result.ok) {
+      if (currentlyIn) {
+        unmarkUserAsListed(listId, key);
+        state.quickToast = { text: `− @${handle} を「${listName}」から削除しました`, type: "warn" };
+      } else {
+        markUserAsListed(listId, key);
+        state.quickToast = { text: `✓ @${handle} を「${listName}」に追加しました`, type: "success" };
+      }
+    } else {
+      state.quickToast = {
+        text: `✕ 失敗 (${listName}): ${result.message || "不明なエラー"}`,
+        type: "error"
+      };
+    }
+    updateQuickListsInPlace(true);
+  }
+  function bindQuickListRowClicks() {
+    shadow.querySelectorAll("[data-quick-list-id]").forEach((card) => {
+      card.onclick = () => {
+        const id = String(card.dataset.quickListId || "");
+        if (id) handleQuickToggleList(id);
+      };
+    });
+  }
   function render() {
     if (state.isScanning) {
       setBodyScrollLock(false);
@@ -1885,14 +2168,117 @@
       if (stopBtn) stopBtn.onclick = () => stopAutoScan(render);
       return;
     }
+    if (state.quickOpen && state.quickTargetHandle) {
+      setBodyScrollLock(false);
+      const handle = state.quickTargetHandle;
+      root.innerHTML = `
+      <div class="quick-backdrop" id="quick-backdrop">
+        <div class="quick-sheet" role="dialog" aria-modal="true" aria-label="クイックリスト管理">
+          <div class="header" style="padding-top:12px;">
+            <div class="header-title" style="min-width:0;">
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">＋ @${escapeHtml(handle)}</span>
+              <span class="badge">追加/削除</span>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btn-quick-sync" ${state.memberSyncStatus === "loading" ? "disabled" : ""}>
+                ${state.memberSyncStatus === "loading" ? "同期中..." : "↻ 同期"}
+              </button>
+              <button class="close-btn" id="btn-quick-close">閉じる</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <input
+              id="input-quick-list-search"
+              class="input"
+              type="search"
+              autocapitalize="none"
+              autocorrect="off"
+              autocomplete="off"
+              spellcheck="false"
+              value="${escapeHtml(state.quickListQuery)}"
+              placeholder="リスト名で絞り込み..."
+            />
+            ${state.memberSyncText ? `<div style="font-size:11px; color:${state.memberSyncStatus === "error" ? "var(--danger)" : "var(--muted)"};">${escapeHtml(state.memberSyncText)}</div>` : ""}
+          </div>
+
+          <div class="scroll-body" id="quick-list-body">
+            ${buildQuickListHtml(handle)}
+          </div>
+
+          <div id="quick-toast" class="quick-toast ${state.quickToast ? `log-${state.quickToast.type}` : ""}" style="display:${state.quickToast ? "block" : "none"};">
+            ${state.quickToast ? escapeHtml(state.quickToast.text) : ""}
+          </div>
+        </div>
+      </div>
+    `;
+      const backdrop = shadow.getElementById("quick-backdrop");
+      if (backdrop) {
+        backdrop.onclick = (e) => {
+          if (e.target === backdrop) {
+            state.quickOpen = false;
+            render();
+          }
+        };
+      }
+      const closeBtn = shadow.getElementById("btn-quick-close");
+      if (closeBtn) {
+        closeBtn.onclick = () => {
+          state.quickOpen = false;
+          render();
+        };
+      }
+      const syncBtn = shadow.getElementById("btn-quick-sync");
+      if (syncBtn) {
+        syncBtn.onclick = () => {
+          syncAllListMembers(true, render, () => updateQuickListsInPlace(true));
+        };
+      }
+      const quickSearch = shadow.getElementById("input-quick-list-search");
+      if (quickSearch) {
+        quickSearch.oninput = (e) => {
+          state.quickListQuery = e.target.value;
+          updateQuickListsInPlace(false);
+        };
+      }
+      bindQuickListRowClicks();
+      return;
+    }
     if (!state.isOpen) {
       setBodyScrollLock(false);
-      root.innerHTML = `
-      <button class="fab" id="fab-open" aria-label="リスト一括登録を開く">
-        <span>📋</span>
-        <span>リスト登録${state.selectedUsers.size > 0 ? ` (${state.selectedUsers.size})` : ""}</span>
-      </button>
-    `;
+      const profileHandle = getProfileHandleFromUrl();
+      if (profileHandle) {
+        root.innerHTML = `
+        <div class="fab-group">
+          <button class="fab-secondary" id="fab-open" title="一括管理スタジオを開く" aria-label="一括管理スタジオを開く">📋</button>
+          <button class="fab" id="fab-quick-profile" aria-label="@${escapeHtml(profileHandle)} をリストへ追加・削除">
+            <span>＋</span>
+            <span>@${escapeHtml(profileHandle)} をリストへ</span>
+          </button>
+        </div>
+      `;
+        const quickBtn = root.querySelector("#fab-quick-profile");
+        if (quickBtn) {
+          quickBtn.onclick = () => {
+            state.quickTargetHandle = profileHandle;
+            state.quickOpen = true;
+            state.quickToast = null;
+            render();
+            if (state.lists.length === 0 && !state.isLoadingLists) {
+              syncAllListMembers(false, render, () => updateQuickListsInPlace(true));
+            } else if (state.memberSyncStatus === "idle") {
+              syncAllListMembers(false, render, () => updateQuickListsInPlace(true));
+            }
+          };
+        }
+      } else {
+        root.innerHTML = `
+        <button class="fab" id="fab-open" aria-label="リスト一括登録を開く">
+          <span>📋</span>
+          <span>リスト登録${state.selectedUsers.size > 0 ? ` (${state.selectedUsers.size})` : ""}</span>
+        </button>
+      `;
+      }
       const fab = root.querySelector("#fab-open");
       if (fab) {
         fab.onclick = () => {
@@ -1928,7 +2314,7 @@
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.0.1</span>
+            <span class="badge">v2.1.0</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>

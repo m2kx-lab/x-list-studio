@@ -85,4 +85,11 @@ export interface AppState {
     failed: number;
   };
   logs: LogEntry[];
+
+  // Quick Profile Popup
+  quickOpen: boolean;
+  quickTargetHandle: string | null;
+  quickListQuery: string;
+  quickBusyListIds: Set<string>;
+  quickToast: { text: string; type: LogType } | null;
 }

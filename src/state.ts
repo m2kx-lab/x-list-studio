@@ -33,7 +33,13 @@ export const state: AppState = {
   isPaused: false,
   abortRequested: false,
   progress: { done: 0, total: 0, success: 0, failed: 0 },
-  logs: []
+  logs: [],
+
+  quickOpen: false,
+  quickTargetHandle: null,
+  quickListQuery: '',
+  quickBusyListIds: new Set(),
+  quickToast: null
 };
 
 // 保存済み設定の読み込み
@@ -94,6 +100,16 @@ export function markUserAsListed(listId: string, handleKey: string): void {
   }
   state.listMembers.get(id)!.add(key);
   state.allListedUsers.add(key);
+}
+
+export function unmarkUserAsListed(listId: string, handleKey: string): void {
+  const id = String(listId);
+  const key = String(handleKey).toLowerCase();
+  const set = state.listMembers.get(id);
+  if (set) {
+    set.delete(key);
+  }
+  rebuildAllListedUsers();
 }
 
 export function getUserListNames(handleKey: string): string[] {

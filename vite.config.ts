@@ -10,7 +10,7 @@ export default defineConfig({
       userscript: {
         name: 'List Studio for X - フォローからリスト一括登録 (PC/スマホ対応)',
         namespace: 'https://github.com/m2kx-lab/x-list-studio',
-        version: '2.0.1',
+        version: '2.1.0',
         description:
           'Xのフォロー一覧から手動チェック＆絞り込みで複数リストへ安全に一括登録できる非公式管理ツール（Mac/Windows Chrome・Safari & iPhone Safari対応）',
         author: 'm2kx-lab',

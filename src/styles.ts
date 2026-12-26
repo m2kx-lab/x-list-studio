@@ -605,6 +605,95 @@ export const STYLES = `
     gap: 10px;
   }
 
+  /* FAB Group on Profile Pages */
+  .fab-group {
+    pointer-events: auto;
+    position: fixed;
+    right: 16px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fab-group .fab {
+    position: static;
+    right: auto;
+    bottom: auto;
+  }
+  .fab-secondary {
+    pointer-events: auto;
+    width: 48px;
+    height: 48px;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+    cursor: pointer;
+  }
+  .fab-secondary:active { transform: scale(0.95); }
+
+  @media (min-width: 768px) {
+    .fab-group {
+      right: 24px;
+      bottom: 24px;
+    }
+  }
+
+  /* Quick Profile List Add/Remove Sheet (Mobile bottom sheet / Desktop floating card) */
+  .quick-backdrop {
+    pointer-events: auto;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .quick-sheet {
+    width: 100%;
+    max-width: 520px;
+    max-height: 78dvh;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    border-radius: 22px 22px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  @media (min-width: 768px) {
+    .quick-backdrop {
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.25);
+    }
+    .quick-sheet {
+      width: 380px;
+      max-height: min(600px, 82dvh);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+      padding-bottom: 0;
+    }
+  }
+
+  .quick-toast {
+    padding: 8px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+
   input[type="range"] {
     width: 100%;
     height: 28px;

@@ -1,6 +1,6 @@
 {
   "name": "x-list-studio",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "X (Twitter) following-to-list bulk manager userscript for Mac, Windows, and iPhone (Chrome & Safari)",

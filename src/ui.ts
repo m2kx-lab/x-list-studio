@@ -1,4 +1,10 @@
-import { fetchOwnedLists, syncAllListMembers, syncSingleListMembers } from './api';
+import {
+  addMemberToList,
+  fetchOwnedLists,
+  removeMemberFromList,
+  syncAllListMembers,
+  syncSingleListMembers
+} from './api';
 import { startBulkExecution } from './executor';
 import { scanVisibleUserCells, startAutoScan, stopAutoScan } from './scanner';
 import {
@@ -7,16 +13,20 @@ import {
   getFilteredUsers,
   getUserListNames,
   loadManualLists,
+  markUserAsListed,
   saveManualLists,
   saveSettings,
-  state
+  state,
+  unmarkUserAsListed
 } from './state';
 import { STYLES } from './styles';
 import type { ScannedUser, UserFilterType, XList } from './types';
-import { escapeHtml, isOnFollowingPage, MAX_BATCH_JOBS } from './utils';
+import { escapeHtml, getProfileHandleFromUrl, isOnFollowingPage, MAX_BATCH_JOBS } from './utils';
 
 let shadow!: ShadowRoot;
 let root!: HTMLDivElement;
+
+let lastObservedPathname = location.pathname;
 
 export function mountUI(): void {
   const host = document.createElement('div');
@@ -32,6 +42,28 @@ export function mountUI(): void {
 
   root = document.createElement('div');
   shadow.appendChild(root);
+
+  const checkUrlChange = () => {
+    if (location.pathname === lastObservedPathname) return;
+    lastObservedPathname = location.pathname;
+    if (state.quickOpen) {
+      state.quickOpen = false;
+      state.quickToast = null;
+    }
+    if (!state.isOpen && !state.isScanning) {
+      render();
+    }
+  };
+
+  window.addEventListener('popstate', checkUrlChange);
+  window.setInterval(checkUrlChange, 600);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.quickOpen) {
+      state.quickOpen = false;
+      render();
+    }
+  });
 
   render();
 }
@@ -238,6 +270,125 @@ function bindListCardClicks(): void {
   });
 }
 
+function getQuickFilteredLists(): XList[] {
+  const q = state.quickListQuery.trim().toLowerCase();
+  if (!q) return state.lists;
+  return state.lists.filter((l) => l.name.toLowerCase().includes(q) || String(l.id).includes(q));
+}
+
+function buildQuickListHtml(targetHandle: string): string {
+  const key = targetHandle.toLowerCase();
+  const lists = getQuickFilteredLists();
+  const err = state.listError
+    ? `<div class="notice notice-error">${escapeHtml(state.listError)}</div>`
+    : '';
+
+  if (state.isLoadingLists) {
+    return err + `<div class="empty-state">リスト一覧を読み込んでいます...</div>`;
+  }
+  if (lists.length === 0) {
+    return (
+      err +
+      `<div class="empty-state">表示できるリストがありません。「↻ 同期」を押すか、一括スタジオからリストを手動追加してください。</div>`
+    );
+  }
+
+  return (
+    err +
+    lists
+      .map((l) => {
+        const id = String(l.id);
+        const members = state.listMembers.get(id);
+        const isMember = Boolean(members && members.has(key));
+        const isBusy = state.quickBusyListIds.has(id);
+        return `
+          <div class="list-card ${isMember ? 'selected' : ''}" data-quick-list-id="${escapeHtml(id)}" style="opacity:${isBusy ? '0.6' : '1'};">
+            <div class="checkbox-box ${isMember ? 'checked' : ''}" style="margin-top:0;">${isBusy ? '…' : isMember ? '✓' : ''}</div>
+            <div class="user-meta">
+              <div class="user-name">${l.isPrivate ? '🔒 ' : ''}${escapeHtml(l.name)}</div>
+              <div class="user-handle">
+                ${isBusy ? '処理中...' : isMember ? '登録済み（タップで削除）' : '未登録（タップで追加）'}
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('')
+  );
+}
+
+function updateQuickListsInPlace(preserveScroll = false): void {
+  const targetHandle = state.quickTargetHandle;
+  const bodyEl = shadow.getElementById('quick-list-body');
+  if (!bodyEl || !targetHandle) return;
+  const prevTop = bodyEl.scrollTop;
+  bodyEl.innerHTML = buildQuickListHtml(targetHandle);
+  if (preserveScroll) bodyEl.scrollTop = prevTop;
+
+  const toastEl = shadow.getElementById('quick-toast');
+  if (toastEl) {
+    if (state.quickToast) {
+      toastEl.style.display = 'block';
+      toastEl.className = `quick-toast log-${state.quickToast.type}`;
+      toastEl.textContent = state.quickToast.text;
+    } else {
+      toastEl.style.display = 'none';
+    }
+  }
+
+  bindQuickListRowClicks();
+}
+
+async function handleQuickToggleList(listId: string): Promise<void> {
+  const handle = state.quickTargetHandle;
+  if (!handle || state.quickBusyListIds.has(listId)) return;
+
+  const key = handle.toLowerCase();
+  const listObj = state.lists.find((l) => String(l.id) === listId);
+  const listName = listObj ? listObj.name : listId;
+  const existing = state.listMembers.get(listId);
+  const currentlyIn = Boolean(existing && existing.has(key));
+
+  state.quickBusyListIds.add(listId);
+  state.quickToast = {
+    text: currentlyIn ? `「${listName}」から削除中...` : `「${listName}」へ追加中...`,
+    type: 'info'
+  };
+  updateQuickListsInPlace(true);
+
+  const result = currentlyIn
+    ? await removeMemberFromList(listId, handle)
+    : await addMemberToList(listId, handle);
+
+  state.quickBusyListIds.delete(listId);
+
+  if (result.ok) {
+    if (currentlyIn) {
+      unmarkUserAsListed(listId, key);
+      state.quickToast = { text: `− @${handle} を「${listName}」から削除しました`, type: 'warn' };
+    } else {
+      markUserAsListed(listId, key);
+      state.quickToast = { text: `✓ @${handle} を「${listName}」に追加しました`, type: 'success' };
+    }
+  } else {
+    state.quickToast = {
+      text: `✕ 失敗 (${listName}): ${result.message || '不明なエラー'}`,
+      type: 'error'
+    };
+  }
+
+  updateQuickListsInPlace(true);
+}
+
+function bindQuickListRowClicks(): void {
+  shadow.querySelectorAll<HTMLElement>('[data-quick-list-id]').forEach((card) => {
+    card.onclick = () => {
+      const id = String(card.dataset.quickListId || '');
+      if (id) handleQuickToggleList(id);
+    };
+  });
+}
+
 export function render(): void {
   if (state.isScanning) {
     setBodyScrollLock(false);
@@ -255,14 +406,129 @@ export function render(): void {
     return;
   }
 
+  if (state.quickOpen && state.quickTargetHandle) {
+    setBodyScrollLock(false);
+    const handle = state.quickTargetHandle;
+    root.innerHTML = `
+      <div class="quick-backdrop" id="quick-backdrop">
+        <div class="quick-sheet" role="dialog" aria-modal="true" aria-label="クイックリスト管理">
+          <div class="header" style="padding-top:12px;">
+            <div class="header-title" style="min-width:0;">
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">＋ @${escapeHtml(handle)}</span>
+              <span class="badge">追加/削除</span>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btn-quick-sync" ${state.memberSyncStatus === 'loading' ? 'disabled' : ''}>
+                ${state.memberSyncStatus === 'loading' ? '同期中...' : '↻ 同期'}
+              </button>
+              <button class="close-btn" id="btn-quick-close">閉じる</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <input
+              id="input-quick-list-search"
+              class="input"
+              type="search"
+              autocapitalize="none"
+              autocorrect="off"
+              autocomplete="off"
+              spellcheck="false"
+              value="${escapeHtml(state.quickListQuery)}"
+              placeholder="リスト名で絞り込み..."
+            />
+            ${
+              state.memberSyncText
+                ? `<div style="font-size:11px; color:${state.memberSyncStatus === 'error' ? 'var(--danger)' : 'var(--muted)'};">${escapeHtml(state.memberSyncText)}</div>`
+                : ''
+            }
+          </div>
+
+          <div class="scroll-body" id="quick-list-body">
+            ${buildQuickListHtml(handle)}
+          </div>
+
+          <div id="quick-toast" class="quick-toast ${state.quickToast ? `log-${state.quickToast.type}` : ''}" style="display:${state.quickToast ? 'block' : 'none'};">
+            ${state.quickToast ? escapeHtml(state.quickToast.text) : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const backdrop = shadow.getElementById('quick-backdrop');
+    if (backdrop) {
+      backdrop.onclick = (e) => {
+        if (e.target === backdrop) {
+          state.quickOpen = false;
+          render();
+        }
+      };
+    }
+
+    const closeBtn = shadow.getElementById('btn-quick-close');
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        state.quickOpen = false;
+        render();
+      };
+    }
+
+    const syncBtn = shadow.getElementById('btn-quick-sync');
+    if (syncBtn) {
+      syncBtn.onclick = () => {
+        syncAllListMembers(true, render, () => updateQuickListsInPlace(true));
+      };
+    }
+
+    const quickSearch = shadow.getElementById('input-quick-list-search') as HTMLInputElement | null;
+    if (quickSearch) {
+      quickSearch.oninput = (e) => {
+        state.quickListQuery = (e.target as HTMLInputElement).value;
+        updateQuickListsInPlace(false);
+      };
+    }
+
+    bindQuickListRowClicks();
+    return;
+  }
+
   if (!state.isOpen) {
     setBodyScrollLock(false);
-    root.innerHTML = `
-      <button class="fab" id="fab-open" aria-label="リスト一括登録を開く">
-        <span>📋</span>
-        <span>リスト登録${state.selectedUsers.size > 0 ? ` (${state.selectedUsers.size})` : ''}</span>
-      </button>
-    `;
+    const profileHandle = getProfileHandleFromUrl();
+
+    if (profileHandle) {
+      root.innerHTML = `
+        <div class="fab-group">
+          <button class="fab-secondary" id="fab-open" title="一括管理スタジオを開く" aria-label="一括管理スタジオを開く">📋</button>
+          <button class="fab" id="fab-quick-profile" aria-label="@${escapeHtml(profileHandle)} をリストへ追加・削除">
+            <span>＋</span>
+            <span>@${escapeHtml(profileHandle)} をリストへ</span>
+          </button>
+        </div>
+      `;
+      const quickBtn = root.querySelector<HTMLButtonElement>('#fab-quick-profile');
+      if (quickBtn) {
+        quickBtn.onclick = () => {
+          state.quickTargetHandle = profileHandle;
+          state.quickOpen = true;
+          state.quickToast = null;
+          render();
+          if (state.lists.length === 0 && !state.isLoadingLists) {
+            syncAllListMembers(false, render, () => updateQuickListsInPlace(true));
+          } else if (state.memberSyncStatus === 'idle') {
+            syncAllListMembers(false, render, () => updateQuickListsInPlace(true));
+          }
+        };
+      }
+    } else {
+      root.innerHTML = `
+        <button class="fab" id="fab-open" aria-label="リスト一括登録を開く">
+          <span>📋</span>
+          <span>リスト登録${state.selectedUsers.size > 0 ? ` (${state.selectedUsers.size})` : ''}</span>
+        </button>
+      `;
+    }
+
     const fab = root.querySelector<HTMLButtonElement>('#fab-open');
     if (fab) {
       fab.onclick = () => {
@@ -309,7 +575,7 @@ export function render(): void {
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.0.1</span>
+            <span class="badge">v2.1.0</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>

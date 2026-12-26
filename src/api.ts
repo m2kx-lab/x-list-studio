@@ -842,3 +842,46 @@ export async function addMemberToList(
 
   return { ok: true, status: res.status };
 }
+
+export async function removeMemberFromList(
+  listId: string,
+  screenName: string,
+  retried = false
+): Promise<AddMemberResult> {
+  const bearer = await resolveBearerToken(retried);
+  const body = new URLSearchParams({
+    list_id: String(listId),
+    screen_name: String(screenName)
+  });
+
+  const res = await fetch('/i/api/1.1/lists/members/destroy.json', {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildApiHeaders(bearer, 'application/x-www-form-urlencoded'),
+    body: body.toString()
+  });
+
+  if (res.status === 401 && !retried) {
+    clearCachedBearerToken();
+    return removeMemberFromList(listId, screenName, true);
+  }
+
+  if (res.status === 429) {
+    return { ok: false, rateLimited: true, status: 429, message: 'レート制限 (HTTP 429)' };
+  }
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    let errorCode: number | null = null;
+    try {
+      const errJson = await res.json();
+      if (errJson?.errors?.[0]) {
+        errorCode = errJson.errors[0].code;
+        detail = `${errJson.errors[0].message} (code ${errorCode})`;
+      }
+    } catch (_) {}
+    return { ok: false, rateLimited: false, errorCode, status: res.status, message: detail };
+  }
+
+  return { ok: true, status: res.status };
+}
