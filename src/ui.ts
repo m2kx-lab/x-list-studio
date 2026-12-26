@@ -127,6 +127,14 @@ function buildUserListHtml(filteredUsers: ScannedUser[]): string {
               ${u.bio ? `<div class="user-bio">${escapeHtml(u.bio)}</div>` : ''}
               ${listTagsHtml}
             </div>
+            <a
+              class="profile-link"
+              href="https://x.com/${encodeURIComponent(u.handle)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="プロフィールを新しいタブで開く"
+              aria-label="@${escapeHtml(u.handle)} のプロフィールを開く"
+            >↗</a>
           </div>
         `;
       })
@@ -248,7 +256,8 @@ export function updateListCardsInPlace(preserveScroll = false): void {
 
 function bindUserRowClicks(): void {
   shadow.querySelectorAll<HTMLElement>('[data-user-key]').forEach((row) => {
-    row.onclick = () => {
+    row.onclick = (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.profile-link')) return;
       const key = row.dataset.userKey;
       if (!key) return;
       if (state.selectedUsers.has(key)) state.selectedUsers.delete(key);
@@ -575,7 +584,7 @@ export function render(): void {
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.1.0</span>
+            <span class="badge">v2.1.1</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>

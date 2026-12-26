@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         List Studio for X - フォローからリスト一括登録 (PC/スマホ対応)
 // @namespace    https://github.com/m2kx-lab/x-list-studio
-// @version      2.1.0
+// @version      2.1.1
 // @author       m2kx-lab
 // @description  Xのフォロー一覧から手動チェック＆絞り込みで複数リストへ安全に一括登録できる非公式管理ツール（Mac/Windows Chrome・Safari & iPhone Safari対応）
 // @license      MIT
@@ -1611,6 +1611,29 @@
     flex: 1;
     min-width: 0;
   }
+  .profile-link {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .profile-link:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .profile-link:active {
+    opacity: 0.75;
+  }
   .user-name {
     font-size: 14px;
     font-weight: 700;
@@ -1949,6 +1972,14 @@
               ${u.bio ? `<div class="user-bio">${escapeHtml(u.bio)}</div>` : ""}
               ${listTagsHtml}
             </div>
+            <a
+              class="profile-link"
+              href="https://x.com/${encodeURIComponent(u.handle)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="プロフィールを新しいタブで開く"
+              aria-label="@${escapeHtml(u.handle)} のプロフィールを開く"
+            >↗</a>
           </div>
         `;
     }).join("");
@@ -2040,7 +2071,9 @@
   }
   function bindUserRowClicks() {
     shadow.querySelectorAll("[data-user-key]").forEach((row) => {
-      row.onclick = () => {
+      row.onclick = (e) => {
+        var _a;
+        if ((_a = e.target) == null ? void 0 : _a.closest(".profile-link")) return;
         const key = row.dataset.userKey;
         if (!key) return;
         if (state.selectedUsers.has(key)) state.selectedUsers.delete(key);
@@ -2314,7 +2347,7 @@
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.1.0</span>
+            <span class="badge">v2.1.1</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>

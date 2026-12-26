@@ -430,6 +430,29 @@ export const STYLES = `
     flex: 1;
     min-width: 0;
   }
+  .profile-link {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .profile-link:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .profile-link:active {
+    opacity: 0.75;
+  }
   .user-name {
     font-size: 14px;
     font-weight: 700;
