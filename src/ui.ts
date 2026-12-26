@@ -309,7 +309,7 @@ export function render(): void {
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.0 マルチ対応</span>
+            <span class="badge">v2.0.1</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>
@@ -414,7 +414,7 @@ export function render(): void {
           </section>
 
           <!-- RIGHT COLUMN (Desktop 2-Pane / Mobile Step 2 & 3) -->
-          <div class="right-column">
+          <div class="right-column ${state.step !== 1 ? 'mobile-active' : ''}">
             <!-- Step 2: Lists -->
             <section class="pane pane-lists ${state.step === 2 ? 'mobile-active' : ''}">
               <div class="pane-header">

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         List Studio for X - フォローからリスト一括登録 (PC/スマホ対応)
 // @namespace    https://github.com/m2kx-lab/x-list-studio
-// @version      2.0.0
+// @version      2.0.1
 // @author       m2kx-lab
 // @description  Xのフォロー一覧から手動チェック＆絞り込みで複数リストへ安全に一括登録できる非公式管理ツール（Mac/Windows Chrome・Safari & iPhone Safari対応）
 // @license      MIT
@@ -1289,9 +1289,12 @@
   .right-column {
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: none;
     flex-direction: column;
     overflow: hidden;
+  }
+  .right-column.mobile-active {
+    display: flex;
   }
 
   /* Desktop 2-Pane Layout (>= 768px) */
@@ -1925,7 +1928,7 @@
         <div class="header">
           <div class="header-title">
             <span>📋 List Studio for X</span>
-            <span class="badge">v2.0 マルチ対応</span>
+            <span class="badge">v2.0.1</span>
           </div>
           <button class="close-btn" id="btn-close-modal">閉じる</button>
         </div>
@@ -2020,7 +2023,7 @@
           </section>
 
           <!-- RIGHT COLUMN (Desktop 2-Pane / Mobile Step 2 & 3) -->
-          <div class="right-column">
+          <div class="right-column ${state.step !== 1 ? "mobile-active" : ""}">
             <!-- Step 2: Lists -->
             <section class="pane pane-lists ${state.step === 2 ? "mobile-active" : ""}">
               <div class="pane-header">

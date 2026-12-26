@@ -190,9 +190,12 @@ export const STYLES = `
   .right-column {
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: none;
     flex-direction: column;
     overflow: hidden;
+  }
+  .right-column.mobile-active {
+    display: flex;
   }
 
   /* Desktop 2-Pane Layout (>= 768px) */
